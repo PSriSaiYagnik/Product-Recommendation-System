@@ -1,0 +1,239 @@
+Metadata-Version: 2.4
+Name: federated-a2a-system
+Version: 0.1.0
+Summary: Federated multi-agent system using A2A protocol, LangGraph orchestration, RAG and MCP calls.
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+Requires-Dist: chromadb>=0.5.5
+Requires-Dist: fastapi>=0.115.0
+Requires-Dist: httpx>=0.27.0
+Requires-Dist: langchain>=0.3.0
+Requires-Dist: langchain-chroma>=0.1.0
+Requires-Dist: langchain-openai>=0.2.0
+Requires-Dist: langgraph>=0.2.0
+Requires-Dist: pydantic>=2.8.0
+Requires-Dist: python-dotenv>=1.0.1
+Requires-Dist: streamlit>=1.39.0
+Requires-Dist: uvicorn>=0.30.0
+Requires-Dist: youtube-transcript-api>=0.6.2
+Provides-Extra: dev
+Requires-Dist: pytest>=8.3.0; extra == "dev"
+Requires-Dist: pytest-asyncio>=0.24.0; extra == "dev"
+
+# Federated Multi-Agent System using A2A Protocol
+
+This monorepo contains a federated multi-agent system where a central orchestrator discovers specialized agents via Agent Cards, delegates requests through a shared A2A contract, and returns aggregated responses.
+
+## Components
+
+1. **YouTube Conversational RAG Agent** (`services/youtube_rag_agent`)
+   - A2A server
+   - Extracts YouTube subtitles
+   - Chunks and embeds transcript in local Chroma
+   - Supports contextual conversational QA with `conversation_id` continuity
+2. **Information Collection + MCP API Agent** (`services/info_mcp_agent`)
+   - A2A server
+   - Collects and validates mandatory fields
+   - Calls MCP-style API contract (real endpoint if configured, mock fallback otherwise)
+   - Returns structured success/failure payloads
+3. **Central Orchestrator Agent** (`services/orchestrator`)
+   - LangGraph `StateGraph` orchestrator
+   - Discovers agents via Agent Cards
+   - Delegates user requests based on capability/intent routing
+   - Aggregates and returns final response
+
+## Architecture
+
+```mermaid
+flowchart TD
+  userInput[UserInput] --> orchestrator[LangGraphOrchestrator]
+  orchestrator --> discoverNode[DiscoverAgentCards]
+  discoverNode --> youtubeCard[YouTubeAgentCard]
+  discoverNode --> infoCard[InfoMcpAgentCard]
+  orchestrator --> classifyNode[ClassifyTaskIntent]
+  classifyNode -->|youtube_rag| youtubeAgent[YouTubeRagAgent]
+  classifyNode -->|info_collection_mcp| infoAgent[InfoMcpAgent]
+  youtubeAgent --> ragPipeline[TranscriptChunkEmbedRetrieve]
+  infoAgent --> collectionFlow[CollectValidateFields]
+  collectionFlow --> mcpCall[McpApiCallOrMockFallback]
+  ragPipeline --> orchestrator
+  mcpCall --> orchestrator
+  orchestrator --> finalResponse[AggregateFinalResponse]
+  finalResponse --> userOutput[UserOutput]
+```
+
+## Tech Stack
+
+- Framework: FastAPI
+- Orchestration: LangGraph (`StateGraph`)
+- Agent framework utilities: LangChain
+- Vector DB: ChromaDB (local)
+- LLM/Embeddings: OpenAI defaults (`gpt-4o`, `text-embedding-3-small`)
+- Protocol: A2A over HTTP JSON
+- MCP integration: JSON-RPC style request contract
+- Logging: Structured JSON logs via shared helper
+
+## Setup
+
+### 1) Prerequisites
+
+- Python 3.10+
+- OpenAI API key
+
+### 2) Install dependencies
+
+```bash
+pip install -e .[dev]
+```
+
+### 3) Configure environment
+
+```bash
+cp .env.example .env
+```
+
+Set at least:
+
+- `OPENAI_API_KEY`
+- `YOUTUBE_AGENT_CARD_URL`
+- `INFO_MCP_AGENT_CARD_URL`
+
+Optional for real MCP endpoint:
+
+- `MCP_API_URL`
+
+## Run services
+
+Open three terminals in repository root.
+
+### YouTube Agent
+
+```bash
+uvicorn services.youtube_rag_agent.main:APP --host 0.0.0.0 --port 8001 --reload
+```
+
+### Info MCP Agent
+
+```bash
+uvicorn services.info_mcp_agent.main:APP --host 0.0.0.0 --port 8002 --reload
+```
+
+### Orchestrator
+
+```bash
+uvicorn services.orchestrator.main:APP --host 0.0.0.0 --port 8000 --reload
+```
+
+### Streamlit UI
+
+```bash
+streamlit run streamlit_app.py
+```
+
+Open `http://localhost:8501` and use the tabs:
+- `YouTube Conversational RAG`
+- `Information + MCP`
+- `Raw A2A Payload`
+
+## A2A Endpoints
+
+- YouTube agent card: `GET /agent-card` on port `8001`
+- Info MCP agent card: `GET /agent-card` on port `8002`
+- YouTube execute: `POST /a2a/execute` on port `8001`
+- Info execute: `POST /a2a/execute` on port `8002`
+- Orchestrator execute: `POST /orchestrate` on port `8000`
+
+## Sample test cases
+
+### 1) YouTube transcript ingestion + conversational QA
+
+```bash
+curl -X POST http://localhost:8000/orchestrate \
+  -H "Content-Type: application/json" \
+  -d '{
+    "task_type": "auto",
+    "conversation_id": "conv-yt-1",
+    "payload": {
+      "youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "question": "What is the core message of this video?"
+    }
+  }'
+```
+
+Follow-up question with same `conversation_id`:
+
+```bash
+curl -X POST http://localhost:8000/orchestrate \
+  -H "Content-Type: application/json" \
+  -d '{
+    "task_type": "youtube_rag",
+    "conversation_id": "conv-yt-1",
+    "payload": {
+      "youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "question": "Can you summarize it in two points?"
+    }
+  }'
+```
+
+### 2) Info collection + MCP success
+
+```bash
+curl -X POST http://localhost:8000/orchestrate \
+  -H "Content-Type: application/json" \
+  -d '{
+    "task_type": "auto",
+    "payload": {
+      "customer_name": "Saiya",
+      "email": "saiya@example.com",
+      "request_type": "support"
+    }
+  }'
+```
+
+Expected shape:
+
+```json
+{
+  "status": "success",
+  "transaction_id": "<unique_id>",
+  "message": "Request processed successfully",
+  "timestamp": "<ISO_timestamp>"
+}
+```
+
+### 3) Info collection + MCP failure
+
+```bash
+curl -X POST http://localhost:8000/orchestrate \
+  -H "Content-Type: application/json" \
+  -d '{
+    "task_type": "info_collection_mcp",
+    "payload": {
+      "customer_name": "Saiya",
+      "email": "saiya@example.com",
+      "request_type": "refund"
+    }
+  }'
+```
+
+Expected shape:
+
+```json
+{
+  "status": "failure",
+  "error_code": "<error_code>",
+  "message": "<error_message>"
+}
+```
+
+## Automated tests
+
+```bash
+pytest
+```
+
+## Notes
+
+- Duplicate ingestion is prevented via `video_id` index in `TRANSCRIPT_INDEX_PATH`.
+- Transcript ingestion and delegation events are logged in structured JSON format.
+- MCP integration supports real endpoint and deterministic mock fallback.

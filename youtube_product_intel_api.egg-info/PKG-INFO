@@ -1,0 +1,160 @@
+Metadata-Version: 2.4
+Name: youtube-product-intel-api
+Version: 0.1.0
+Summary: FastAPI service for YouTube transcript QA and product price comparison.
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+Requires-Dist: fastapi>=0.115.0
+Requires-Dist: uvicorn[standard]>=0.30.0
+Requires-Dist: streamlit>=1.39.0
+Requires-Dist: pydantic>=2.8.0
+Requires-Dist: pydantic-settings>=2.3.0
+Requires-Dist: pinecone>=5.4.2
+Requires-Dist: openai>=1.37.0
+Requires-Dist: httpx>=0.27.0
+Requires-Dist: beautifulsoup4>=4.12.3
+Requires-Dist: ddgs>=8.1.1
+Requires-Dist: playwright>=1.48.0
+Requires-Dist: youtube-transcript-api>=0.6.2
+Requires-Dist: yt-dlp>=2024.8.6
+Requires-Dist: tenacity>=8.5.0
+Requires-Dist: python-dotenv>=1.0.1
+
+# YouTube Product Intelligence API
+
+FastAPI backend that:
+
+- Ingests a YouTube URL.
+- Extracts transcript from captions when available.
+- Falls back to Whisper transcription when captions are unavailable.
+- Stores transcript chunks and embeddings in Pinecone vector database.
+- Answers questions based on transcript context.
+- Compares product prices across Amazon, Flipkart, and Myntra.
+
+## Tech Stack
+
+- FastAPI
+- Pydantic v2
+- Pinecone (serverless index)
+- OpenAI (Embeddings, Chat, Whisper)
+- YouTube Transcript API + yt-dlp
+
+## Project Structure
+
+```text
+app/
+  core/
+  models/
+  routers/
+  schemas/
+  services/
+  utils/
+```
+
+## 1) Setup Environment
+
+1. Create and activate a Python 3.11+ virtual environment.
+2. Install dependencies:
+
+```bash
+pip install -e .
+```
+
+For Playwright fallback in price comparison, install Chromium once:
+
+```bash
+python -m playwright install chromium
+```
+
+3. Create `.env` from `.env.example` and fill values:
+
+```env
+OPENAI_API_KEY=your_key
+PINECONE_API_KEY=your_pinecone_key
+PINECONE_INDEX_NAME=youtube-product-intel
+PINECONE_CLOUD=aws
+PINECONE_REGION=us-east-1
+APP_NAME=YouTube Product Intelligence API
+EMBEDDING_MODEL=text-embedding-3-small
+EMBEDDING_DIMENSION=1536
+CHAT_MODEL=gpt-4o-mini
+WHISPER_MODEL=whisper-1
+```
+
+## 2) Create Pinecone Index
+
+Create a serverless index in Pinecone dashboard with:
+
+- metric: `cosine`
+- dimension: `1536`
+
+The app can also auto-create index at startup when credentials are valid.
+
+## 3) Run API
+
+```bash
+uvicorn app.main:app --reload --port 8000
+```
+
+## 4) Run Streamlit UI
+
+```bash
+streamlit run streamlit_app.py --server.port 8502
+```
+
+## 5) API Endpoints
+
+### Health
+
+- `GET /health`
+
+### Ingest YouTube Video
+
+- `POST /videos/ingest`
+
+Example body:
+
+```json
+{
+  "youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+}
+```
+
+### Ask Questions About Video
+
+- `POST /videos/{video_id}/ask`
+
+Example body:
+
+```json
+{
+  "question": "What are the main features of the watch?",
+  "top_k": 5
+}
+```
+
+### Smart Ask (Auto Price Comparison on Price Intent)
+
+- `POST /videos/{video_id}/smart-ask`
+
+If the question includes price intent (like "price", "cheapest", "buy"), the API infers product query from transcript context and returns compared prices.
+
+### Compare Product Prices
+
+- `POST /prices/compare`
+
+Example body:
+
+```json
+{
+  "product_query": "boAt smartwatch",
+  "max_results_per_store": 3
+}
+```
+
+## Notes
+
+- Price scraping selectors can change because e-commerce websites frequently update HTML.
+- For production, replace scraping with official APIs where possible.
+- DuckDuckGo search fallback is used when direct platform scraping is blocked.
+- Whisper fallback requires network access and OpenAI billing.
